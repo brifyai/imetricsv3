@@ -1,32 +1,94 @@
-# 🔄 Guía Completa: Reseteo de Base de Datos y Creación de Usuario
+# 🔄 Guía Completa: Reseteo de Base de Datos desde Easypanel
 
-## ⚠️ ADVERTENCIA IMPORTANTE
+## ⚠️ PROBLEMA ACTUAL
 
-Este proceso **eliminará TODOS los datos** de tu base de datos. Asegúrate de:
-- Hacer un backup si tienes datos importantes
-- Estar seguro de que quieres eliminar todo
-- Tener acceso al Dashboard de Supabase
+La base de datos PostgreSQL tiene datos corruptos/incompletos. El error principal es:
+```
+ERROR: relation "auth.users" does not exist
+```
+
+Esto significa que Supabase NO se inicializó correctamente. La única solución es **eliminar el volumen de PostgreSQL** para forzar una inicialización limpia.
 
 ---
 
-## 📋 Paso 1: Resetear la Base de Datos
+## 🎯 SOLUCIÓN: Eliminar Volumen desde Easypanel
 
-### 1.1 Acceder a Supabase SQL Editor
+### Paso 1: Detener el Servicio
 
-1. Ve a [Supabase Dashboard](https://app.supabase.com)
-2. Selecciona tu proyecto
+1. Abre Easypanel: https://easypanel.io
+2. Ve a tu proyecto `sbimetricsv3`
+3. Haz clic en el servicio de Supabase
+4. Haz clic en **Stop** o **Pause** para detener todos los contenedores
+
+### Paso 2: Eliminar el Volumen de PostgreSQL
+
+**Opción A: Desde la Interfaz de Easypanel**
+
+1. En tu servicio `sbimetricsv3`, busca la sección **Volumes** o **Storage** o **Mounts**
+2. Busca el volumen que apunta a `/var/lib/postgresql/data`
+3. Haz clic en el botón de eliminar (🗑️) o **Delete**
+4. Confirma la eliminación
+
+**Opción B: Desde Docker (si tienes acceso SSH)**
+
+Si Easypanel te da acceso a terminal/SSH:
+
+```bash
+# Ver todos los volúmenes
+docker volume ls
+
+# Buscar el volumen de postgres (algo como: sbimetricsv3_db_data o similar)
+docker volume ls | grep postgres
+
+# Eliminar el volumen (reemplaza con el nombre real)
+docker volume rm sbimetricsv3_db_data
+```
+
+### Paso 3: Reiniciar el Servicio
+
+1. En Easypanel, haz clic en **Start** o **Deploy** para reiniciar el servicio
+2. **ESPERA 2-3 MINUTOS** - PostgreSQL necesita tiempo para:
+   - Crear el volumen nuevo
+   - Inicializar la base de datos
+   - Ejecutar todos los scripts de Supabase
+   - Crear el esquema `auth` completo
+
+### Paso 4: Verificar que Supabase se Inicializó
+
+1. Ve a los **Logs** del contenedor `db` (PostgreSQL)
+2. Busca este mensaje:
+   ```
+   PostgreSQL init process complete; ready for start up
+   ```
+3. Si ves `Database directory appears to contain a database; Skipping initialization` → **MALO**, el volumen no se eliminó correctamente
+
+---
+
+## 📋 Paso 5: Crear las Tablas Públicas
+
+### 5.1 Acceder al SQL Editor
+
+**Opción A: Desde Supabase Studio (Recomendado)**
+
+1. Ve a: https://supabase.imetrics.cl
+2. Inicia sesión con las credenciales del Dashboard
 3. En el menú lateral, haz clic en **SQL Editor**
 4. Haz clic en **New query**
 
-### 1.2 Ejecutar Script de Reseteo
+**Opción B: Desde Easypanel (si tiene SQL Editor)**
 
-1. Abre el archivo `database-reset-complete.sql`
+1. En Easypanel, busca una opción de **Database** o **SQL**
+2. Conéctate a la base de datos PostgreSQL
+
+### 5.2 Ejecutar Script de Tablas Públicas
+
+1. Abre el archivo `database-reset-complete.sql` en tu editor
 2. Copia **TODO** el contenido del archivo
-3. Pégalo en el SQL Editor de Supabase
-4. Haz clic en **Run** (o presiona Ctrl+Enter)
-5. Espera a que termine (puede tomar 10-30 segundos)
+3. Pégalo en el SQL Editor
+4. Haz clic en **Run** o **Execute**
+5. Espera a que termine (10-30 segundos)
 
-### 1.3 Verificar que se crearon las tablas
+### 5.3 Verificar que se Crearon las Tablas
 
 Ejecuta este query para verificar:
 
@@ -46,83 +108,77 @@ Deberías ver estas tablas:
 
 ---
 
-## 👤 Paso 2: Crear el Bucket de Storage para Avatares
+## 👤 Paso 6: Crear Usuario Camilo Alegria
 
-### 2.1 Crear Bucket
+### 6.1 Crear Usuario en Supabase Auth
 
-1. En Supabase Dashboard, ve a **Storage**
-2. Haz clic en **Create bucket**
-3. Configura:
-   - **Name**: `avatars`
-   - **Public bucket**: ✅ Marcado
-   - **File size limit**: 2 MB (opcional)
-   - **Allowed MIME types**: `image/*` (opcional)
-4. Haz clic en **Create bucket**
+**IMPORTANTE**: Ahora que la base de datos está limpia, el esquema `auth.users` existe correctamente.
 
-### 2.2 Configurar Políticas del Bucket
-
-1. Selecciona el bucket `avatars`
-2. Ve a **Policies**
-3. Haz clic en **New policy**
-4. Crea estas políticas:
-
-**Política 1: Permitir lectura pública**
-```sql
-CREATE POLICY "Public Access"
-ON storage.objects FOR SELECT
-USING ( bucket_id = 'avatars' );
-```
-
-**Política 2: Permitir subida autenticada**
-```sql
-CREATE POLICY "Authenticated users can upload"
-ON storage.objects FOR INSERT
-WITH CHECK (
-  bucket_id = 'avatars' 
-  AND auth.role() = 'authenticated'
-);
-```
-
-**Política 3: Permitir actualización propia**
-```sql
-CREATE POLICY "Users can update own avatar"
-ON storage.objects FOR UPDATE
-USING (
-  bucket_id = 'avatars' 
-  AND auth.uid()::text = (storage.foldername(name))[1]
-);
-```
-
----
-
-## 👤 Paso 3: Crear Usuario Camilo Alegria
-
-### 3.1 Crear Usuario en Supabase Auth
-
-1. En Supabase Dashboard, ve a **Authentication** → **Users**
-2. Haz clic en **Add user** → **Create new user**
-3. Completa el formulario:
+1. Ve a Supabase Studio: https://supabase.imetrics.cl
+2. En el menú lateral, ve a **Authentication** → **Users**
+3. Haz clic en **Add user** → **Create new user**
+4. Completa el formulario:
    - **Email**: `camiloalegriabarra@gmail.com`
    - **Password**: `Antonito26$`
-   - **Auto Confirm User**: ✅ Marcado (importante)
-4. Haz clic en **Create user**
-5. **IMPORTANTE**: Copia el **UUID** del usuario creado (lo necesitarás en el siguiente paso)
+   - **Auto Confirm User**: ✅ **MARCADO** (muy importante)
+5. Haz clic en **Create user**
+6. El usuario se creará automáticamente con un UUID
 
-### 3.2 Crear Perfil del Usuario
+### 6.2 Crear Perfil en la Tabla Public.users
 
-1. Ve a **SQL Editor** en Supabase
-2. Abre el archivo `create-user-camilo.sql`
-3. **IMPORTANTE**: Reemplaza `'USER_UUID_AQUI'` con el UUID real que copiaste
-   - Busca todas las apariciones (hay 2)
-   - Ejemplo: `'550e8400-e29b-41d4-a716-446655440000'::uuid`
-4. Ejecuta el script completo
-5. Verifica que se creó correctamente ejecutando las queries de verificación al final del script
+1. Ve a **SQL Editor** en Supabase Studio
+2. Ejecuta este query para obtener el UUID del usuario:
+
+```sql
+SELECT id, email FROM auth.users WHERE email = 'camiloalegriabarra@gmail.com';
+```
+
+3. Copia el UUID que aparece
+4. Ejecuta este query (reemplaza `TU_UUID_AQUI` con el UUID real):
+
+```sql
+-- Crear perfil del usuario
+INSERT INTO public.users (
+  id,
+  email,
+  full_name,
+  role,
+  is_active
+) VALUES (
+  'TU_UUID_AQUI'::uuid,
+  'camiloalegriabarra@gmail.com',
+  'Camilo Alegria',
+  'admin',
+  true
+)
+ON CONFLICT (id) DO UPDATE SET
+  email = EXCLUDED.email,
+  full_name = EXCLUDED.full_name,
+  updated_at = NOW();
+
+-- Crear configuración del usuario
+INSERT INTO public.user_settings (
+  user_id,
+  theme,
+  language,
+  timezone
+) VALUES (
+  'TU_UUID_AQUI'::uuid,
+  'light',
+  'es',
+  'America/Santiago'
+)
+ON CONFLICT (user_id) DO UPDATE SET
+  theme = EXCLUDED.theme,
+  language = EXCLUDED.language,
+  updated_at = NOW();
+```
 
 ---
 
-## ✅ Paso 4: Verificación Final
+## ✅ Paso 7: Verificación Final
 
-### 4.1 Verificar Usuario
+### 7.1 Verificar Usuario
 
 Ejecuta este query:
 
@@ -149,9 +205,9 @@ Deberías ver:
 - ✅ Theme: light
 - ✅ Language: es
 
-### 4.2 Probar Inicio de Sesión
+### 7.2 Probar Inicio de Sesión
 
-1. Ve a tu aplicación: `http://localhost:3000` o `https://imetrics.cl`
+1. Ve a tu aplicación: https://imetrics.cl
 2. Haz clic en **Iniciar Sesión**
 3. Ingresa:
    - **Email**: `camiloalegriabarra@gmail.com`
@@ -162,6 +218,10 @@ Deberías ver:
 
 ## 🔧 Solución de Problemas
 
+### Error: "Database error finding user"
+- El volumen NO se eliminó correctamente
+- Repite los pasos 1-4 para eliminar el volumen
+
 ### Error: "User not found"
 - Verifica que el usuario fue creado en **Authentication** → **Users**
 - Verifica que marcaste **Auto Confirm User**
@@ -170,91 +230,23 @@ Deberías ver:
 - Asegúrate de copiar el UUID completo del usuario
 - El formato debe ser: `'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'::uuid`
 
-### Error: "Row Level Security"
-- Verifica que ejecutaste el script completo `database-reset-complete.sql`
-- Las políticas RLS deben estar habilitadas
-
-### No puedo subir avatar
-- Verifica que creaste el bucket `avatars`
-- Verifica que el bucket es público
-- Verifica que creaste las políticas de storage
+### No puedo acceder a Supabase Studio
+- Verifica las credenciales del Dashboard en `.env.production`
+- Usuario: `DASHBOARD_USERNAME`
+- Password: `DASHBOARD_PASSWORD`
 
 ---
 
-## 📊 Estructura Final de la Base de Datos
+## 📊 Resumen de Pasos
 
-```
-┌─────────────────────────────────────────┐
-│           SUPABASE AUTH                 │
-│  (Gestión de autenticación)             │
-└─────────────────┬───────────────────────┘
-                  │
-                  ▼
-┌─────────────────────────────────────────┐
-│              users                      │
-│  - id (UUID) ← auth.uid()               │
-│  - email                                │
-│  - full_name                            │
-│  - google_access_token                  │
-│  - google_refresh_token                 │
-└─────────────────┬───────────────────────┘
-                  │
-        ┌─────────┴─────────┬─────────────┐
-        ▼                   ▼             ▼
-┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-│user_settings │  │ga4_accounts  │  │ga4_properties│
-│              │  │              │  │              │
-│- user_id     │  │- user_id     │  │- user_id     │
-│- theme       │  │- account_id  │  │- property_id │
-│- language    │  │- account_name│  │- property_name│
-└──────────────┘  └──────────────┘  └──────────────┘
-                                            │
-                                            ▼
-                                  ┌──────────────────┐
-                                  │analytics_cache   │
-                                  │                  │
-                                  │- user_id         │
-                                  │- cached_data     │
-                                  │- expires_at      │
-                                  └──────────────────┘
-```
-
----
-
-## 🎉 ¡Listo!
-
-Tu base de datos está completamente reseteada y el usuario Camilo Alegria está creado.
-
-Ahora puedes:
-- ✅ Iniciar sesión con el usuario creado
-- ✅ Conectar Google Analytics
-- ✅ Analizar spots de TV
-- ✅ Usar todas las funcionalidades de la aplicación
-
----
-
-## 📝 Notas Adicionales
-
-### Crear más usuarios
-
-Para crear más usuarios, repite el **Paso 3** con diferentes datos.
-
-### Cambiar rol de usuario
-
-Para cambiar el rol de un usuario (admin/user):
-
-```sql
-UPDATE users 
-SET role = 'admin'  -- o 'user'
-WHERE email = 'email@ejemplo.com';
-```
-
-### Eliminar usuario
-
-Para eliminar un usuario completamente:
-
-1. Elimina en **Authentication** → **Users**
-2. Los datos en las tablas se eliminarán automáticamente (CASCADE)
+1. ✅ Detener servicio en Easypanel
+2. ✅ Eliminar volumen de PostgreSQL
+3. ✅ Reiniciar servicio y esperar 2-3 minutos
+4. ✅ Verificar logs de inicialización
+5. ✅ Ejecutar `database-reset-complete.sql`
+6. ✅ Crear usuario en Supabase Auth
+7. ✅ Crear perfil en public.users
+8. ✅ Probar inicio de sesión
 
 ---
 

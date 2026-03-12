@@ -18,6 +18,26 @@ export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
 
   useEffect(() => {
+    // DEMO MODE: Skip authentication
+    if (process.env.REACT_APP_DEMO_MODE === 'true') {
+      console.log('🎭 DEMO MODE: Autenticación deshabilitada');
+      const demoUser = {
+        id: 'demo-user-id',
+        email: 'demo@imetrics.cl',
+        user_metadata: {
+          full_name: 'Usuario Demo'
+        }
+      };
+      const demoSession = {
+        user: demoUser,
+        access_token: 'demo-token'
+      };
+      setUser(demoUser);
+      setSession(demoSession);
+      setLoading(false);
+      return;
+    }
+
     // Get initial session
     const getInitialSession = async () => {
       try {
@@ -138,24 +158,45 @@ export const AuthProvider = ({ children }) => {
         updated_at: new Date().toISOString()
       };
 
-      // Add password hash if provided
-      if (password) {
-        const { data: hashData, error: hashError } = await supabase.rpc('hash_password', {
-          password_text: password
-        });
-        
-        if (!hashError && hashData) {
-          profileData.password_hash = hashData;
+      // No intentar hashear la contraseña aquí - Supabase Auth ya la maneja
+      // Solo crear el perfil básico del usuario
+
+      // Intentar insertar primero, si falla por duplicado, actualizar
+      const { error: insertError } = await supabase
+        .from('users')
+        .insert(profileData);
+
+      if (insertError) {
+        // Si el error es por duplicado, intentar actualizar
+        if (insertError.code === '23505') {
+          const { error: updateError } = await supabase
+            .from('users')
+            .update(profileData)
+            .eq('id', user.id);
+          
+          if (updateError) {
+            console.error('Error updating user profile:', updateError);
+            throw updateError;
+          }
+        } else {
+          console.error('Error inserting user profile:', insertError);
+          throw insertError;
         }
       }
 
-      const { error } = await supabase
-        .from('users')
-        .upsert(profileData);
+      // Crear configuración inicial del usuario si no existe
+      const { error: settingsError } = await supabase
+        .from('user_settings')
+        .insert({
+          user_id: user.id,
+          theme: 'light',
+          language: 'es',
+          timezone: 'America/Santiago'
+        });
 
-      if (error) {
-        console.error('Error updating user profile:', error);
-        throw error;
+      // Ignorar error si ya existe
+      if (settingsError && settingsError.code !== '23505') {
+        console.warn('Error creating user settings:', settingsError);
       }
     } catch (error) {
       console.error('Error updating user profile:', error);
@@ -188,9 +229,9 @@ export const AuthProvider = ({ children }) => {
 
       if (error) throw error;
 
-      // If user was created successfully, update the profile with password hash
+      // If user was created successfully, create the profile
       if (data.user) {
-        await updateUserProfile(data.user, password);
+        await updateUserProfile(data.user);
       }
 
       return data;
@@ -238,18 +279,6 @@ export const AuthProvider = ({ children }) => {
 
       if (error) throw error;
 
-      // Update password hash in users table
-      if (user) {
-        const { error: hashError } = await supabase.rpc('update_user_password', {
-          user_id: user.id,
-          new_password: password
-        });
-
-        if (hashError) {
-          console.error('Error updating password hash:', hashError);
-        }
-      }
-
       return data;
     } catch (error) {
       console.error('Error updating password:', error);
@@ -259,29 +288,20 @@ export const AuthProvider = ({ children }) => {
 
   const verifyPassword = async (password) => {
     try {
-      const { data, error } = await supabase
-        .from('users')
-        .select('password_hash')
-        .eq('id', user?.id)
-        .single();
-
-      if (error) throw error;
-
-      if (!data?.password_hash) {
-        throw new Error('No password hash found');
-      }
-
-      const { data: isValid, error: verifyError } = await supabase.rpc('verify_password', {
-        password_text: password,
-        hash_text: data.password_hash
+      // Intentar iniciar sesión con la contraseña para verificarla
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: user?.email,
+        password
       });
 
-      if (verifyError) throw verifyError;
+      if (error) {
+        return false;
+      }
 
-      return isValid;
+      return !!data.user;
     } catch (error) {
       console.error('Error verifying password:', error);
-      throw error;
+      return false;
     }
   };
 

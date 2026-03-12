@@ -1,10 +1,18 @@
 version: '3.8'
 
 services:
+  # Deshabilitar analytics temporalmente para evitar conflictos
   analytics:
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:4000/health"]
-      interval: 10s
-      timeout: 10s
-      retries: 10
-      start_period: 120s
+    deploy:
+      replicas: 0
+  
+  # Configurar puertos únicos para kong
+  kong:
+    ports:
+      - "8000:8000"
+      - "8443:8443"
+  
+  # Configurar puertos únicos para supavisor
+  supavisor:
+    ports:
+      - "6543:6543"
